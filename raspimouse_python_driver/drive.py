@@ -59,6 +59,8 @@ class Drive:
 
     * :meth:`set_velocity` sets the target; the wheels ramp to it within
       ``max_wheel_acceleration_hz_s`` and never exceed ``max_wheel_frequency_hz``.
+      Each update ramps by at most two control periods, even after a delay.
+      Repeated delays can therefore extend the time needed to slow down.
     * If no command arrives for ``command_timeout_s``, the robot slows down to
       a stop. Send commands repeatedly (e.g. at 10 Hz) while moving.
     * :meth:`odometry` integrates the pulse counters, or the commanded
@@ -85,6 +87,8 @@ class Drive:
         """
         if (left_counter is None) != (right_counter is None):
             raise ValueError('give both pulse counters or neither')
+        if not math.isfinite(config.control_rate_hz) or config.control_rate_hz <= 0:
+            raise ValueError('control_rate_hz must be positive and finite')
         self._motors = motors
         self._config = config
         self._counters = (left_counter, right_counter) if left_counter else None
@@ -159,7 +163,10 @@ class Drive:
             goal = limit_wheel_frequencies(
                 *velocity_to_wheel_frequencies(*self._target, self._config),
                 self._config.max_wheel_frequency_hz)
-            step = self._config.max_wheel_acceleration_hz_s * dt
+            # A late cycle must not apply all missed ramp steps at once.
+            # Odometry still needs the full time at the previous frequency.
+            ramp_dt = min(dt, 2.0 / self._config.control_rate_hz)
+            step = self._config.max_wheel_acceleration_hz_s * ramp_dt
             applied = (_approach(previous[0], goal[0], step),
                        _approach(previous[1], goal[1], step))
             if applied != previous:

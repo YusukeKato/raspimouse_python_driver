@@ -67,6 +67,41 @@ def test_ramps_up_within_the_acceleration_limit():
     assert motors.left.frequency_hz > 0 and motors.right.frequency_hz > 0
 
 
+@pytest.mark.parametrize('rate', [0.0, -1.0, math.inf, math.nan])
+def test_ramp_needs_a_positive_finite_control_rate(rate):
+    with pytest.raises(ValueError, match='control_rate_hz'):
+        make_drive(DriveConfig(control_rate_hz=rate))
+
+
+@pytest.mark.parametrize('rate, step', [(50.0, 80.0), (100.0, 40.0)])
+def test_delayed_cycle_limits_the_ramp_to_two_periods(rate, step):
+    drive, _, _, _, clock = make_drive(DriveConfig(control_rate_hz=rate))
+    drive.set_velocity(0.3, 0)
+    drive.update()
+    clock.now += 0.2
+    drive.update()
+    assert drive.wheel_frequencies == pytest.approx((step, step))
+    clock.now += 1.0 / rate
+    drive.update()
+    assert drive.wheel_frequencies == pytest.approx((1.5 * step, 1.5 * step))
+
+
+def test_delayed_cycle_keeps_elapsed_time_for_watchdog_and_odometry():
+    drive, _, _, _, clock = make_drive(counters=False)
+    drive.set_velocity(0.1, 0)
+    drive.update()
+    run(drive, clock, 0.2)
+    before = drive.odometry().x
+    left, right = drive.wheel_frequencies
+    clock.now += 0.6
+    drive.update()
+    assert drive.target_velocity == (0, 0)
+    assert drive.odometry().x - before == pytest.approx(0.1 * 0.6)
+    assert drive.wheel_frequencies == pytest.approx((left - 80, right - 80))
+    run(drive, clock, 0.2)
+    assert drive.wheel_frequencies == (0, 0)
+
+
 def test_turning_left_makes_the_right_wheel_faster():
     drive, motors, _, _, clock = make_drive()
     drive.set_velocity(0.1, 1.0)
